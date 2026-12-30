@@ -1,10 +1,17 @@
-
 from datetime import datetime
 
 from database.db import (
     execute_query,
     fetch_all,
     fetch_one,
+)
+from database.supabase_context import (
+    get_active_supabase_client,
+    is_supabase_mode,
+)
+from database.supabase_helpers import (
+    get_user_categories_map,
+    month_bounds,
 )
 
 
@@ -57,14 +64,27 @@ def validate_expense_category(category_id):
     except (TypeError, ValueError):
         raise ValueError("Invalid category ID.")
 
-    category = fetch_one(
-        """
-        SELECT id, name, category_type
-        FROM categories
-        WHERE id = ?
-        """,
-        (category_id,)
-    )
+    if is_supabase_mode():
+        client = get_active_supabase_client()
+        rows = (
+            client.table("categories")
+            .select("id, name, category_type")
+            .eq("id", category_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+        category = rows[0] if rows else None
+    else:
+        category = fetch_one(
+            """
+            SELECT id, name, category_type
+            FROM categories
+            WHERE id = ?
+            """,
+            (category_id,)
+        )
 
     if category is None:
         raise ValueError("Category does not exist.")
@@ -98,6 +118,46 @@ def set_budget(category_id, month, budget_amount):
     budget_amount = validate_budget_amount(
         budget_amount
     )
+
+    if is_supabase_mode():
+        client = get_active_supabase_client()
+        existing_rows = (
+            client.table("budgets")
+            .select("id")
+            .eq("category_id", category_id)
+            .eq("month", month)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+
+        if existing_rows:
+            existing_id = existing_rows[0]["id"]
+            (
+                client.table("budgets")
+                .update({"budget_amount": budget_amount})
+                .eq("id", existing_id)
+                .execute()
+            )
+            return existing_id
+
+        inserted = (
+            client.table("budgets")
+            .insert({
+                "category_id": category_id,
+                "month": month,
+                "budget_amount": budget_amount,
+            })
+            .execute()
+            .data
+            or []
+        )
+
+        if not inserted:
+            raise RuntimeError("Failed to create budget.")
+
+        return inserted[0]["id"]
 
     existing = fetch_one(
         """
@@ -161,6 +221,62 @@ def get_budgets(month):
 
     month = validate_month(month)
 
+    if is_supabase_mode():
+        client = get_active_supabase_client()
+        budget_rows = (
+            client.table("budgets")
+            .select("id, category_id, month, budget_amount")
+            .eq("month", month)
+            .execute()
+            .data
+            or []
+        )
+
+        if not budget_rows:
+            return []
+
+        categories_map = get_user_categories_map(client)
+        start_date, end_date = month_bounds(month)
+
+        expense_rows = (
+            client.table("transactions")
+            .select("category_id, amount")
+            .eq("transaction_type", "expense")
+            .gte("transaction_date", start_date)
+            .lte("transaction_date", end_date)
+            .execute()
+            .data
+            or []
+        )
+
+        spending_by_category = {}
+        for tx in expense_rows:
+            cat_id = tx["category_id"]
+            spending_by_category[cat_id] = (
+                spending_by_category.get(cat_id, 0.0)
+                + float(tx["amount"])
+            )
+
+        results = []
+        for row in budget_rows:
+            cat_id = row["category_id"]
+            cat_name = categories_map.get(cat_id, {}).get("name", "Unknown")
+            budget_amount = float(row["budget_amount"])
+            actual_spending = float(spending_by_category.get(cat_id, 0.0))
+
+            results.append({
+                "id": row["id"],
+                "category_id": cat_id,
+                "category": cat_name,
+                "month": row["month"],
+                "budget_amount": budget_amount,
+                "actual_spending": actual_spending,
+                "remaining_amount": budget_amount - actual_spending,
+            })
+
+        results.sort(key=lambda item: item["category"])
+        return results
+
     return fetch_all(
         """
         SELECT
@@ -213,6 +329,35 @@ def get_budgets(month):
 def get_budget(budget_id):
     """Retrieve one budget using its ID."""
 
+    budget_id = int(budget_id)
+
+    if is_supabase_mode():
+        client = get_active_supabase_client()
+        rows = (
+            client.table("budgets")
+            .select("id, category_id, month, budget_amount")
+            .eq("id", budget_id)
+            .limit(1)
+            .execute()
+            .data
+            or []
+        )
+
+        if not rows:
+            return None
+
+        row = rows[0]
+        categories_map = get_user_categories_map(client)
+        cat_name = categories_map.get(row["category_id"], {}).get("name", "Unknown")
+
+        return {
+            "id": row["id"],
+            "category_id": row["category_id"],
+            "category": cat_name,
+            "month": row["month"],
+            "budget_amount": float(row["budget_amount"]),
+        }
+
     return fetch_one(
         """
         SELECT
@@ -229,7 +374,7 @@ def get_budget(budget_id):
 
         WHERE b.id = ?
         """,
-        (int(budget_id),)
+        (budget_id,)
     )
 
 
@@ -246,6 +391,16 @@ def delete_budget(budget_id):
 
     if existing is None:
         raise ValueError("Budget not found.")
+
+    if is_supabase_mode():
+        client = get_active_supabase_client()
+        (
+            client.table("budgets")
+            .delete()
+            .eq("id", budget_id)
+            .execute()
+        )
+        return True
 
     execute_query(
         """
