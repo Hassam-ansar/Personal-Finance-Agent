@@ -1,0 +1,48 @@
+
+# Virtual environment
+venv/
+.venv/
+
+# Environment secrets
+.env
+.env.*
+
+# Allow example environment file
+!.env.example
+
+# Python cache
+__pycache__/
+*.py[cod]
+
+# Testing
+.pytest_cache/
+.coverage
+
+# Database files (local data)
+*.db
+*.sqlite
+*.sqlite3
+
+# VS Code
+.vscode/
+
+# Operating system
+.DS_Store
+Thumbs.db
+
+# Temporary files
+*.log
+
+# Private user-uploaded financial documents
+uploads/
+
+
+database/oauth_state.db
+database/oauth_state.db-shm
+database/oauth_state.db-wal
+
+# Temporary backup and helper files
+app_backup_before_auth.py
+focused_project_structure.txt
+gemini_reference_check.txt
+project_structure.txt

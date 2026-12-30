@@ -1,0 +1,25 @@
+# Web application
+streamlit==1.67.0
+
+# Groq AI SDK
+groq==1.7.0
+
+# Supabase (Auth & PostgreSQL)
+supabase==2.34.3
+
+# Environment variables
+python-dotenv==1.2.4
+
+# Financial data analysis
+pandas==3.1.1
+numpy==2.5.5
+
+# Charts and visualization
+plotly==7.1.0
+
+# RAG and document processing
+scikit-learn==1.9.1
+pypdf==7.1.1
+
+# Data validation
+pydantic==2.14.4
